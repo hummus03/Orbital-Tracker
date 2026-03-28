@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+# Skyfield downloads JPL ephemeris on first /api/subsolar use (~17 MB)
+de421.bsp
+*.bsp

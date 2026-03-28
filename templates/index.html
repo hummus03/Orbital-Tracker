@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Orbital Tracker</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: #121922;
+      --border: #243044;
+      --text: #e8edf4;
+      --muted: #8b9cb3;
+      --accent: #3d9dff;
+      --accent-dim: #2563a8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "SF Pro Text", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      padding: 0.75rem 1.25rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+    header h1 {
+      margin: 0;
+      font-size: 1.1rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    header p {
+      margin: 0;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .toolbar {
+      display: flex;
+      gap: 0.5rem;
+      align-items: center;
+      flex: 1;
+      min-width: 200px;
+    }
+    .toolbar input {
+      flex: 1;
+      max-width: 280px;
+      padding: 0.45rem 0.65rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 0.9rem;
+    }
+    .toolbar input:focus {
+      outline: none;
+      border-color: var(--accent-dim);
+    }
+    button {
+      padding: 0.45rem 0.9rem;
+      border-radius: 6px;
+      border: none;
+      background: var(--accent);
+      color: #041018;
+      font-weight: 600;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+    button:hover { filter: brightness(1.08); }
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    select {
+      min-width: 220px;
+      max-width: 360px;
+      padding: 0.45rem 0.5rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 0.85rem;
+    }
+    .layout {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(260px, 320px) 1fr;
+      min-height: 0;
+    }
+    @media (max-width: 768px) {
+      .layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+    }
+    aside {
+      padding: 1rem;
+      border-right: 1px solid var(--border);
+      background: var(--panel);
+      overflow: auto;
+    }
+    @media (max-width: 768px) {
+      aside { border-right: none; border-bottom: 1px solid var(--border); }
+    }
+    aside h2 {
+      margin: 0 0 0.5rem;
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    aside h2:not(:first-of-type) { margin-top: 1.25rem; }
+    .pass-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.45rem;
+      margin-bottom: 0.5rem;
+    }
+    .pass-field { display: flex; flex-direction: column; gap: 0.15rem; }
+    .pass-field label { font-size: 0.7rem; color: var(--muted); }
+    .pass-field input {
+      width: 100%;
+      padding: 0.35rem 0.45rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 0.8rem;
+    }
+    .pass-row { display: flex; gap: 0.35rem; flex-wrap: wrap; margin-bottom: 0.5rem; }
+    .pass-row button.secondary {
+      background: transparent;
+      color: var(--accent);
+      border: 1px solid var(--border);
+      padding: 0.35rem 0.55rem;
+      font-size: 0.75rem;
+    }
+    #pass-table {
+      width: 100%;
+      font-size: 0.72rem;
+      border-collapse: collapse;
+      margin-top: 0.35rem;
+    }
+    #pass-table th, #pass-table td {
+      text-align: left;
+      padding: 0.25rem 0.2rem;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    #pass-table th { color: var(--muted); font-weight: 600; }
+    .stat {
+      font-size: 0.9rem;
+      line-height: 1.5;
+      margin-bottom: 0.35rem;
+    }
+    .stat code {
+      color: var(--accent);
+      font-size: 0.85rem;
+    }
+    .err {
+      color: #f87171;
+      font-size: 0.85rem;
+      margin-top: 0.5rem;
+    }
+    #map {
+      height: 100%;
+      min-height: 420px;
+      background: #0a0c10;
+    }
+    .leaflet-container { background: #0a0c10; }
+    footer {
+      padding: 0.35rem 1rem;
+      font-size: 0.7rem;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+    }
+    footer a { color: var(--accent); }
+    .nav-links {
+      font-size: 0.85rem;
+      margin-left: auto;
+    }
+    .nav-links a { color: var(--accent); text-decoration: none; }
+    .nav-links a:hover { text-decoration: underline; }
+    .tle-stale {
+      color: #fbbf24;
+      font-size: 0.8rem;
+      margin-top: 0.35rem;
+      line-height: 1.35;
+    }
+    .map-legend {
+      background: rgba(18, 25, 34, 0.94);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.45rem 0.55rem 0.5rem;
+      font-size: 0.7rem;
+      color: var(--text);
+      line-height: 1.45;
+      max-width: 220px;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.35);
+    }
+    .map-legend .map-legend-title {
+      font-size: 0.65rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 0.25rem;
+    }
+    .map-legend .row { display: flex; align-items: center; gap: 0.35rem; margin: 0.1rem 0; }
+    .map-legend .lg {
+      width: 11px; height: 11px; border-radius: 50%; flex-shrink: 0;
+      border: 1px solid rgba(255,255,255,0.25);
+    }
+    .map-legend .lg.blue { background: #3d9dff; }
+    .map-legend .lg.blue-line { border-radius: 2px; width: 14px; height: 3px; background: #3d9dff; opacity: 0.75; }
+    .map-legend .lg.orange-line { border-radius: 2px; width: 14px; height: 3px; background: #f97316; }
+    .map-legend .lg.green { background: #22c55e; }
+    .map-legend .lg.yellow { background: #fde047; }
+    .map-legend label.sun-toggle {
+      display: flex; align-items: center; gap: 0.35rem;
+      margin-top: 0.35rem;
+      padding-top: 0.35rem;
+      border-top: 1px solid var(--border);
+      cursor: pointer;
+      color: var(--muted);
+      font-size: 0.68rem;
+    }
+    .map-legend label.sun-toggle input { accent-color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Orbital Tracker</h1>
+      <p>Live position from CelesTrak TLEs + SGP4</p>
+    </div>
+    <div class="toolbar">
+      <input type="search" id="q" placeholder="Satellite name (e.g. ISS, Starlink)" autocomplete="off" />
+      <button type="button" id="btn-search">Search</button>
+    </div>
+    <div>
+      <select id="pick" disabled>
+        <option value="">— Select satellite —</option>
+      </select>
+    </div>
+    <nav class="nav-links"><a href="/orbit3d">3D orbit →</a> <a href="/missions">Missions →</a></nav>
+  </header>
+  <div class="layout">
+    <aside>
+      <h2>Current position (sub-satellite point)</h2>
+      <div class="stat">Latitude: <code id="lat">—</code></div>
+      <div class="stat">Longitude: <code id="lon">—</code></div>
+      <div class="stat">Altitude: <code id="alt">—</code> km</div>
+      <div class="stat">UTC: <code id="tutc">—</code></div>
+      <div class="stat">TLE epoch: <code id="tle-ep">—</code></div>
+      <div class="stat">TLE age: <code id="tle-age">—</code> d</div>
+      <div id="tle-warn" class="tle-stale" hidden></div>
+      <div id="msg" class="err" hidden></div>
+
+      <h2>Pass predictor</h2>
+      <p style="margin:0 0 0.5rem;font-size:0.75rem;color:var(--muted)">
+        Observer on Earth: AOS / max elevation / LOS (UTC). Uses your TLE + SGP4.
+        Orange map line: ground track during the <strong>best</strong> pass (highest max elevation).
+      </p>
+      <div class="pass-grid">
+        <div class="pass-field">
+          <label for="obs-lat">Latitude °</label>
+          <input type="text" id="obs-lat" inputmode="decimal" placeholder="40.7128" />
+        </div>
+        <div class="pass-field">
+          <label for="obs-lon">Longitude °</label>
+          <input type="text" id="obs-lon" inputmode="decimal" placeholder="-74.0060" />
+        </div>
+        <div class="pass-field">
+          <label for="obs-minel">Min elevation °</label>
+          <input type="text" id="obs-minel" inputmode="decimal" value="10" />
+        </div>
+        <div class="pass-field">
+          <label for="obs-days">Days ahead</label>
+          <input type="text" id="obs-days" inputmode="numeric" value="7" />
+        </div>
+      </div>
+      <div class="pass-row">
+        <button type="button" id="btn-passes">Predict passes</button>
+        <button type="button" class="secondary" id="btn-map-center">Map center</button>
+        <button type="button" class="secondary" id="btn-geo">My location</button>
+      </div>
+      <p class="err" id="pass-msg" hidden></p>
+      <div id="pass-wrap" style="overflow-x:auto;display:none">
+        <table id="pass-table">
+          <thead>
+            <tr>
+              <th>AOS</th>
+              <th>Max °</th>
+              <th>LOS</th>
+              <th>Az</th>
+            </tr>
+          </thead>
+          <tbody id="pass-body"></tbody>
+        </table>
+      </div>
+    </aside>
+    <div id="map"></div>
+  </div>
+  <footer>
+    TLE data: <a href="https://celestrak.org/" target="_blank" rel="noopener">CelesTrak</a>.
+    Sun position: JPL DE421 (first load may download ephemeris once).
+    Map: © OpenStreetMap contributors.
+  </footer>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script>
+    const map = L.map("map", { worldCopyJump: true }).setView([20, 0], 2);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a>',
+    }).addTo(map);
+    L.control.scale({ metric: true, imperial: true, maxWidth: 220 }).addTo(map);
+
+    const legend = L.control({ position: "bottomright" });
+    legend.onAdd = function () {
+      const div = L.DomUtil.create("div", "map-legend");
+      div.innerHTML =
+        '<div class="map-legend-title">Map key</div>' +
+        '<div class="row"><span class="lg blue"></span><span>Satellite (now)</span></div>' +
+        '<div class="row"><span class="lg blue-line"></span><span>One orbit (TLE)</span></div>' +
+        '<div class="row"><span class="lg orange-line"></span><span>Pass ground track</span></div>' +
+        '<div class="row"><span class="lg green"></span><span>Observer</span></div>' +
+        '<div class="row"><span class="lg yellow"></span><span>Subsolar (sun overhead)</span></div>' +
+        '<label class="sun-toggle"><input type="checkbox" id="chk-sun" checked /> Show subsolar marker</label>';
+      L.DomEvent.disableClickPropagation(div);
+      L.DomEvent.disableScrollPropagation(div);
+      return div;
+    };
+    legend.addTo(map);
+    document.body.addEventListener("change", function (ev) {
+      if (ev.target && ev.target.id === "chk-sun") updateSubsolar();
+    });
+
+    let marker = null;
+    let orbitLine = null;
+    let passLine = null;
+    let observerMarker = null;
+    let sunMarker = null;
+    let selected = null;
+
+    async function updateSubsolar() {
+      const chk = document.getElementById("chk-sun");
+      if (chk && !chk.checked) {
+        if (sunMarker) {
+          sunMarker.remove();
+          sunMarker = null;
+        }
+        return;
+      }
+      try {
+        const r = await fetch("/api/subsolar");
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || r.statusText);
+        const ll = [d.latitude, d.longitude];
+        if (sunMarker) sunMarker.setLatLng(ll);
+        else {
+          sunMarker = L.circleMarker(ll, {
+            radius: 9,
+            color: "#f59e0b",
+            fillColor: "#fde047",
+            fillOpacity: 0.95,
+            weight: 2,
+          }).addTo(map);
+        }
+        sunMarker.bindTooltip(
+          "Subsolar point — sun at zenith<br/>" + (d.source || "") + "<br/>UTC " + d.time_utc.replace("T", " ").replace("Z", "")
+        );
+      } catch (e) {
+        console.warn("subsolar:", e);
+      }
+    }
+
+    function clearPassOverlay() {
+      if (passLine) {
+        passLine.remove();
+        passLine = null;
+      }
+      if (observerMarker) {
+        observerMarker.remove();
+        observerMarker = null;
+      }
+    }
+
+    function showErr(t) {
+      const el = document.getElementById("msg");
+      el.textContent = t || "";
+      el.hidden = !t;
+    }
+
+    function setPickOptions(sats) {
+      const sel = document.getElementById("pick");
+      sel.innerHTML = '<option value="">— Select satellite —</option>';
+      sats.forEach((s, i) => {
+        const o = document.createElement("option");
+        o.value = String(i);
+        o.textContent = (s.norad_id ? `[${s.norad_id}] ` : "") + s.name;
+        sel.appendChild(o);
+      });
+      sel.disabled = sats.length === 0;
+    }
+
+    async function postJson(url, body) {
+      const r = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || r.statusText);
+      return data;
+    }
+
+    async function refreshSatellite() {
+      if (!selected) return;
+      showErr("");
+      try {
+        const pos = await postJson("/api/position", {
+          name: selected.name,
+          line1: selected.line1,
+          line2: selected.line2,
+        });
+        document.getElementById("lat").textContent = pos.latitude.toFixed(4) + "°";
+        document.getElementById("lon").textContent = pos.longitude.toFixed(4) + "°";
+        document.getElementById("alt").textContent = pos.altitude_km.toFixed(2);
+        document.getElementById("tutc").textContent = pos.time_utc.replace("T", " ").replace("+00:00", " UTC");
+        if (pos.tle_epoch_utc) {
+          document.getElementById("tle-ep").textContent = pos.tle_epoch_utc.replace("T", " ").replace("Z", " UTC");
+        } else {
+          document.getElementById("tle-ep").textContent = "—";
+        }
+        document.getElementById("tle-age").textContent =
+          pos.tle_age_days !== undefined ? String(pos.tle_age_days) : "—";
+        const tw = document.getElementById("tle-warn");
+        if (pos.tle_stale) {
+          const thr = pos.tle_stale_after_days !== undefined ? pos.tle_stale_after_days : 14;
+          tw.textContent =
+            "TLE is older than ~" + thr + " days — pass times and tracks are less trustworthy. Refresh search for a new element set.";
+          tw.hidden = false;
+        } else {
+          tw.hidden = true;
+        }
+
+        const ll = [pos.latitude, pos.longitude];
+        if (marker) marker.setLatLng(ll);
+        else marker = L.circleMarker(ll, { radius: 8, color: "#3d9dff", fillColor: "#3d9dff", fillOpacity: 0.9, weight: 2 }).addTo(map);
+        map.setView(ll, Math.max(map.getZoom(), 3));
+
+        const orb = await postJson("/api/orbit", {
+          name: selected.name,
+          line1: selected.line1,
+          line2: selected.line2,
+          samples: 200,
+        });
+        const latlngs = orb.path.map((p) => [p.lat, p.lon]);
+        if (orbitLine) orbitLine.remove();
+        orbitLine = L.polyline(latlngs, { color: "#3d9dff", weight: 2, opacity: 0.75 }).addTo(map);
+        map.fitBounds(orbitLine.getBounds().pad(0.15));
+      } catch (e) {
+        showErr(e.message || String(e));
+      }
+    }
+
+    document.getElementById("btn-search").addEventListener("click", async () => {
+      const q = document.getElementById("q").value.trim();
+      if (q.length < 2) {
+        showErr("Enter at least 2 characters.");
+        return;
+      }
+      showErr("");
+      document.getElementById("btn-search").disabled = true;
+      try {
+        const r = await fetch("/api/search?" + new URLSearchParams({ q }));
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || "Search failed");
+        if (!data.satellites.length) {
+          showErr("No satellites found. Try another name.");
+          setPickOptions([]);
+          selected = null;
+          return;
+        }
+        window.__sats = data.satellites;
+        setPickOptions(data.satellites);
+        document.getElementById("pick").value = "0";
+        selected = data.satellites[0];
+        clearPassOverlay();
+        await refreshSatellite();
+      } catch (e) {
+        showErr(e.message || String(e));
+      } finally {
+        document.getElementById("btn-search").disabled = false;
+      }
+    });
+
+    document.getElementById("pick").addEventListener("change", async (ev) => {
+      const i = ev.target.value;
+      if (!i || !window.__sats) {
+        selected = null;
+        return;
+      }
+      selected = window.__sats[Number(i)];
+      clearPassOverlay();
+      await refreshSatellite();
+    });
+
+    document.getElementById("q").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") document.getElementById("btn-search").click();
+    });
+
+    function showPassErr(t) {
+      const el = document.getElementById("pass-msg");
+      el.textContent = t || "";
+      el.hidden = !t;
+    }
+
+    document.getElementById("btn-map-center").addEventListener("click", () => {
+      const c = map.getCenter();
+      document.getElementById("obs-lat").value = c.lat.toFixed(5);
+      document.getElementById("obs-lon").value = c.lng.toFixed(5);
+    });
+
+    document.getElementById("btn-geo").addEventListener("click", () => {
+      if (!navigator.geolocation) {
+        showPassErr("Geolocation not available.");
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (p) => {
+          document.getElementById("obs-lat").value = p.coords.latitude.toFixed(5);
+          document.getElementById("obs-lon").value = p.coords.longitude.toFixed(5);
+          showPassErr("");
+        },
+        () => showPassErr("Could not read location (permission denied or unavailable).")
+      );
+    });
+
+    document.getElementById("btn-passes").addEventListener("click", async () => {
+      if (!selected) {
+        showPassErr("Search and select a satellite first.");
+        return;
+      }
+      const lat = parseFloat(document.getElementById("obs-lat").value);
+      const lon = parseFloat(document.getElementById("obs-lon").value);
+      const minEl = parseFloat(document.getElementById("obs-minel").value);
+      const days = parseInt(document.getElementById("obs-days").value, 10);
+      if (Number.isNaN(lat) || Number.isNaN(lon)) {
+        showPassErr("Enter valid latitude and longitude.");
+        return;
+      }
+      showPassErr("");
+      document.getElementById("btn-passes").disabled = true;
+      try {
+        const d = await postJson("/api/passes", {
+          name: selected.name,
+          line1: selected.line1,
+          line2: selected.line2,
+          latitude: lat,
+          longitude: lon,
+          min_elevation_deg: Number.isNaN(minEl) ? 10 : minEl,
+          days: Number.isNaN(days) ? 7 : days,
+          max_passes: 25,
+        });
+        const tb = document.getElementById("pass-body");
+        tb.innerHTML = "";
+        if (!d.passes || !d.passes.length) {
+          clearPassOverlay();
+          document.getElementById("pass-wrap").style.display = "block";
+          const tr = document.createElement("tr");
+          tr.innerHTML = '<td colspan="4" style="color:var(--muted)">No passes above horizon in this window. Try more days or lower min elevation.</td>';
+          tb.appendChild(tr);
+        } else {
+          d.passes.forEach((p) => {
+            const tr = document.createElement("tr");
+            const az = "A" + p.azimuth_aos_deg + "° / M" + p.azimuth_mid_deg + "° / L" + p.azimuth_los_deg + "°";
+            tr.innerHTML =
+              "<td>" + p.aos_utc.replace("T", " ").replace("Z", "") +
+              "</td><td>" + p.max_elevation_deg +
+              "</td><td>" + p.los_utc.replace("T", " ").replace("Z", "") +
+              "</td><td>" + az + "</td>";
+            tb.appendChild(tr);
+          });
+          document.getElementById("pass-wrap").style.display = "block";
+
+          clearPassOverlay();
+          let best = d.passes[0];
+          d.passes.forEach((p) => {
+            if (p.max_elevation_deg > best.max_elevation_deg) best = p;
+          });
+          try {
+            const gt = await postJson("/api/pass-ground-track", {
+              name: selected.name,
+              line1: selected.line1,
+              line2: selected.line2,
+              aos_utc: best.aos_utc,
+              los_utc: best.los_utc,
+              samples: 120,
+            });
+            const latlngs = gt.path.map((x) => [x.lat, x.lon]);
+            passLine = L.polyline(latlngs, { color: "#f97316", weight: 3, opacity: 0.9 }).addTo(map);
+            observerMarker = L.circleMarker([lat, lon], {
+              radius: 7,
+              color: "#22c55e",
+              fillColor: "#22c55e",
+              fillOpacity: 0.85,
+              weight: 2,
+            }).addTo(map);
+            observerMarker.bindPopup("Observer location (pass predictor)");
+            const b = L.featureGroup([passLine, observerMarker, orbitLine, marker].filter(Boolean));
+            map.fitBounds(b.getBounds().pad(0.12));
+          } catch (gerr) {
+            console.warn(gerr);
+          }
+        }
+      } catch (e) {
+        showPassErr(e.message || String(e));
+        document.getElementById("pass-wrap").style.display = "none";
+      } finally {
+        document.getElementById("btn-passes").disabled = false;
+      }
+    });
+
+    setInterval(() => {
+      if (selected) refreshSatellite();
+    }, 60000);
+    setInterval(updateSubsolar, 60000);
+    updateSubsolar();
+  </script>
+</body>
+</html>

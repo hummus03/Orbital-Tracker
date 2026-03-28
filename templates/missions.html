@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mission outcomes — Orbital Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" crossorigin="anonymous"></script>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: #121922;
+      --border: #243044;
+      --text: #e8edf4;
+      --muted: #8b9cb3;
+      --accent: #3d9dff;
+      --ok: #22c55e;
+      --bad: #ef4444;
+      --warn: #f97316;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "SF Pro Text", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      padding: 0.75rem 1.25rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+    header h1 { margin: 0; font-size: 1.1rem; font-weight: 600; }
+    header p { margin: 0; font-size: 0.8rem; color: var(--muted); }
+    .nav-links { font-size: 0.85rem; margin-left: auto; }
+    .nav-links a { color: var(--accent); text-decoration: none; }
+    .nav-links a:hover { text-decoration: underline; }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: center;
+      padding: 0.75rem 1.25rem;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .controls label { font-size: 0.8rem; color: var(--muted); }
+    select, input[type="text"] {
+      padding: 0.4rem 0.5rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 0.85rem;
+    }
+    button {
+      padding: 0.45rem 0.9rem;
+      border-radius: 6px;
+      border: none;
+      background: var(--accent);
+      color: #041018;
+      font-weight: 600;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.5; cursor: wait; }
+    main { padding: 1rem; flex: 1; max-width: 1200px; margin: 0 auto; width: 100%; }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 0.75rem;
+      margin-bottom: 1rem;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.75rem 1rem;
+    }
+    .card span { display: block; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+    .card strong { font-size: 1.35rem; }
+    .charts {
+      display: grid;
+      grid-template-columns: 1fr 280px;
+      gap: 1rem;
+      margin-bottom: 1rem;
+      contain: layout paint;
+    }
+    @media (max-width: 900px) { .charts { grid-template-columns: 1fr; } }
+    .chart-box {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.75rem;
+      contain: layout paint;
+    }
+    .chart-box h2 { margin: 0 0 0.5rem; font-size: 0.75rem; text-transform: uppercase; color: var(--muted); }
+    /* Fixed box stops Chart.js from resizing every scroll frame; contain limits repaint cost */
+    .chart-canvas-wrap {
+      height: 280px;
+      width: 100%;
+      position: relative;
+      contain: strict;
+      overflow: hidden;
+    }
+    .chart-canvas-wrap canvas {
+      display: block;
+    }
+    .table-block {
+      content-visibility: auto;
+      contain-intrinsic-size: 360px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.8rem;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    th, td { padding: 0.45rem 0.6rem; text-align: left; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 0.7rem; text-transform: uppercase; }
+    tr:last-child td { border-bottom: none; }
+    .err { color: #f87171; margin: 0.5rem 0; font-size: 0.9rem; }
+    .meta { font-size: 0.75rem; color: var(--muted); margin-bottom: 1rem; }
+    footer {
+      padding: 0.5rem 1rem;
+      font-size: 0.7rem;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+    }
+    footer a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Mission outcomes</h1>
+      <p>Launch results over time (Launch Library 2)</p>
+    </div>
+    <nav class="nav-links"><a href="/">← Tracker</a> <a href="/orbit3d">3D orbit →</a></nav>
+  </header>
+  <div class="controls">
+    <label>Window <select id="months">
+      <option value="12">12 months</option>
+      <option value="24">24 months</option>
+      <option value="36" selected>36 months</option>
+      <option value="48">48 months</option>
+    </select></label>
+    <label>Provider contains <input type="text" id="provider" placeholder="e.g. SpaceX (optional)" size="22" /></label>
+    <button type="button" id="load">Load data</button>
+  </div>
+  <main>
+    <p class="meta" id="meta">Loading…</p>
+    <p class="err" id="err" hidden></p>
+    <div class="cards" id="cards" style="display:none">
+      <div class="card"><span>Launches in window</span><strong id="c-n">—</strong></div>
+      <div class="card"><span>Success rate</span><strong id="c-sr">—</strong></div>
+      <div class="card"><span>Failures</span><strong id="c-f" style="color:var(--bad)">—</strong></div>
+      <div class="card"><span>Partial</span><strong id="c-p" style="color:var(--warn)">—</strong></div>
+    </div>
+    <div class="charts" id="charts" style="display:none">
+      <div class="chart-box">
+        <h2>Outcomes by month</h2>
+        <div class="chart-canvas-wrap"><canvas id="bar"></canvas></div>
+      </div>
+      <div class="chart-box">
+        <h2>Total mix</h2>
+        <div class="chart-canvas-wrap"><canvas id="pie"></canvas></div>
+      </div>
+    </div>
+    <h2 style="font-size:0.75rem;text-transform:uppercase;color:var(--muted);margin:0 0 0.5rem">Top providers (in window)</h2>
+    <div class="table-block">
+      <table id="tbl-prov" style="display:none;margin-bottom:1.5rem"><thead><tr><th>Provider</th><th>Success</th><th>Failure</th><th>Partial</th><th>Other</th></tr></thead><tbody></tbody></table>
+    </div>
+    <h2 style="font-size:0.75rem;text-transform:uppercase;color:var(--muted);margin:0 0 0.5rem">Notable holds / failures (recent)</h2>
+    <div class="table-block">
+      <table id="tbl-sig" style="display:none"><thead><tr><th>Date (UTC)</th><th>Mission</th><th>Status</th><th>Provider</th><th>Notes</th></tr></thead><tbody></tbody></table>
+    </div>
+  </main>
+  <footer>
+    Data: <a href="https://thespacedevs.com" target="_blank" rel="noopener">The Space Devs</a> Launch Library 2 — aggregated locally; uses lighter “normal” API rows, default 400 launches, 15‑min server cache. Repeat loads are fast.
+  </footer>
+  <script>
+    let barChart, pieChart;
+    const chartDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const colors = {
+      success: "#22c55e",
+      failure: "#ef4444",
+      partial: "#f97316",
+      other: "#64748b",
+    };
+
+    function showErr(t) {
+      const el = document.getElementById("err");
+      el.textContent = t || "";
+      el.hidden = !t;
+    }
+
+    async function loadData() {
+      const months = document.getElementById("months").value;
+      const provider = document.getElementById("provider").value.trim();
+      const btn = document.getElementById("load");
+      btn.disabled = true;
+      showErr("");
+      document.getElementById("meta").textContent = "Fetching launch history…";
+      document.getElementById("charts").style.display = "none";
+      document.getElementById("cards").style.display = "none";
+      document.getElementById("tbl-prov").style.display = "none";
+      document.getElementById("tbl-sig").style.display = "none";
+
+      const q = new URLSearchParams({ months, max_launches: "400" });
+      if (provider) q.set("provider", provider);
+
+      try {
+        const r = await fetch("/api/launch-outcomes?" + q);
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || r.statusText);
+
+        document.getElementById("meta").textContent =
+          d.source +
+          " · " +
+          d.launch_count_used +
+          " launches in selected window · " +
+          (provider ? "filter: “" + provider + "”" : "all providers") +
+          (d.cached ? " · cached (15 min)" : "");
+
+        document.getElementById("c-n").textContent = d.attempted;
+        document.getElementById("c-sr").textContent = d.success_rate_pct + "%";
+        document.getElementById("c-f").textContent = d.totals.failure;
+        document.getElementById("c-p").textContent = d.totals.partial;
+        document.getElementById("cards").style.display = "grid";
+
+        const labels = d.month_labels;
+        const monthly = d.monthly;
+        const barData = {
+          labels: labels.map((k) => {
+            const [y, m] = k.split("-");
+            return m + "/" + y.slice(2);
+          }),
+          datasets: [
+            { label: "Success", data: labels.map((k) => monthly[k].success || 0), backgroundColor: colors.success, stack: "s" },
+            { label: "Failure", data: labels.map((k) => monthly[k].failure || 0), backgroundColor: colors.failure, stack: "s" },
+            { label: "Partial", data: labels.map((k) => monthly[k].partial || 0), backgroundColor: colors.partial, stack: "s" },
+            { label: "Other", data: labels.map((k) => monthly[k].other || 0), backgroundColor: colors.other, stack: "s" },
+          ],
+        };
+
+        if (barChart) barChart.destroy();
+        barChart = new Chart(document.getElementById("bar"), {
+          type: "bar",
+          data: barData,
+          options: {
+            animation: false,
+            responsive: true,
+            maintainAspectRatio: false,
+            resizeDelay: 200,
+            devicePixelRatio: chartDpr,
+            layout: { autoPadding: true },
+            scales: {
+              x: { stacked: true, ticks: { maxRotation: 45, color: "#8b9cb3" }, grid: { color: "#243044" } },
+              y: { stacked: true, beginAtZero: true, ticks: { color: "#8b9cb3" }, grid: { color: "#243044" } },
+            },
+            plugins: { legend: { labels: { color: "#e8edf4" } } },
+          },
+        });
+
+        const pieData = {
+          labels: ["Success", "Failure", "Partial", "Other"],
+          datasets: [{
+            data: [d.totals.success, d.totals.failure, d.totals.partial, d.totals.other],
+            backgroundColor: [colors.success, colors.failure, colors.partial, colors.other],
+          }],
+        };
+        if (pieChart) pieChart.destroy();
+        pieChart = new Chart(document.getElementById("pie"), {
+          type: "doughnut",
+          data: pieData,
+          options: {
+            animation: false,
+            responsive: true,
+            maintainAspectRatio: false,
+            resizeDelay: 200,
+            devicePixelRatio: chartDpr,
+            plugins: { legend: { position: "bottom", labels: { color: "#e8edf4", boxWidth: 12 } } },
+          },
+        });
+
+        document.getElementById("charts").style.display = "grid";
+        requestAnimationFrame(() => {
+          if (barChart) barChart.resize();
+          if (pieChart) pieChart.resize();
+        });
+
+        const pt = document.querySelector("#tbl-prov tbody");
+        pt.innerHTML = "";
+        (d.top_providers || []).forEach((p) => {
+          const tr = document.createElement("tr");
+          tr.innerHTML = "<td>" + escapeHtml(p.name) + "</td><td>" + p.success + "</td><td>" + p.failure + "</td><td>" + p.partial + "</td><td>" + p.other + "</td>";
+          pt.appendChild(tr);
+        });
+        document.getElementById("tbl-prov").style.display = "table";
+
+        const st = document.querySelector("#tbl-sig tbody");
+        st.innerHTML = "";
+        (d.signals || []).forEach((s) => {
+          const note = [s.holdreason, s.failreason].filter(Boolean).join(" · ") || "—";
+          const tr = document.createElement("tr");
+          tr.innerHTML = "<td>" + escapeHtml((s.net || "").replace("T", " ").slice(0, 16)) + "</td><td>" + escapeHtml(s.name || "") + "</td><td>" + escapeHtml(s.status || "") + "</td><td>" + escapeHtml(s.provider || "") + "</td><td>" + escapeHtml(note) + "</td>";
+          st.appendChild(tr);
+        });
+        document.getElementById("tbl-sig").style.display = "table";
+      } catch (e) {
+        showErr(e.message || String(e));
+        document.getElementById("meta").textContent = "";
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function escapeHtml(s) {
+      const d = document.createElement("div");
+      d.textContent = s;
+      return d.innerHTML;
+    }
+
+    document.getElementById("load").addEventListener("click", loadData);
+    loadData();
+  </script>
+</body>
+</html>

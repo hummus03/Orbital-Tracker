@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>3D orbit — Orbital Dashboard</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: #121922;
+      --border: #243044;
+      --text: #e8edf4;
+      --muted: #8b9cb3;
+      --accent: #3d9dff;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+    header {
+      padding: 0.6rem 1rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.75rem;
+    }
+    header h1 { margin: 0; font-size: 1rem; font-weight: 600; }
+    header p { margin: 0; font-size: 0.75rem; color: var(--muted); max-width: 520px; }
+    .nav-links { margin-left: auto; display: flex; gap: 0.75rem; font-size: 0.85rem; }
+    .nav-links a { color: var(--accent); text-decoration: none; }
+    .nav-links a:hover { text-decoration: underline; }
+    .panel {
+      padding: 0.6rem 1rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: flex-end;
+    }
+    .panel label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.7rem; color: var(--muted); }
+    .panel input, .panel select, .panel textarea {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 0.35rem 0.45rem;
+      font-size: 0.8rem;
+    }
+    .panel textarea { font-family: ui-monospace, monospace; min-width: min(100%, 420px); min-height: 4.5rem; }
+    button {
+      padding: 0.45rem 0.85rem;
+      border-radius: 6px;
+      border: none;
+      background: var(--accent);
+      color: #041018;
+      font-weight: 600;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+    button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--border); }
+    button:disabled { opacity: 0.5; cursor: wait; }
+    #viewport {
+      flex: 1;
+      min-height: 420px;
+      position: relative;
+    }
+    #viewport canvas { display: block; width: 100%; height: 100%; }
+    .status {
+      position: absolute;
+      left: 0.5rem;
+      bottom: 0.5rem;
+      font-size: 0.7rem;
+      color: var(--muted);
+      background: rgba(18, 25, 34, 0.85);
+      padding: 0.35rem 0.5rem;
+      border-radius: 6px;
+      max-width: 90%;
+      pointer-events: none;
+    }
+    .err { color: #f87171; font-size: 0.8rem; margin: 0; width: 100%; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>3D orbit viewer</h1>
+      <p>One revolution in geocentric km (Skyfield / SGP4). Earth = unit sphere; drag to rotate, scroll to zoom. Approximate visualization from TLE.</p>
+    </div>
+    <nav class="nav-links">
+      <a href="/">← Tracker</a>
+      <a href="/missions">Missions →</a>
+    </nav>
+  </header>
+  <div class="panel">
+    <label>Name <input type="text" id="sat-name" value="ISS (ZARYA)" /></label>
+    <label>Line 1 <input type="text" id="line1" style="min-width:320px" spellcheck="false" /></label>
+    <label>Line 2 <input type="text" id="line2" style="min-width:320px" spellcheck="false" /></label>
+    <label>Samples <select id="samples">
+      <option value="128">128</option>
+      <option value="256" selected>256</option>
+      <option value="384">384</option>
+      <option value="512">512</option>
+    </select></label>
+    <button type="button" id="btn-load">Load orbit</button>
+    <button type="button" class="secondary" id="btn-example">ISS example TLE</button>
+    <p class="err" id="msg" hidden></p>
+  </div>
+  <div id="viewport">
+    <div class="status" id="status">Enter TLE lines and click Load orbit.</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+    const EXAMPLE = {
+      name: "ISS (ZARYA)",
+      line1: "1 25544U 98067A   26083.48628161  .00013391  00000+0  25488-3 0  9991",
+      line2: "2 25544  51.6345 359.2131 0006234 227.6352 132.4108 15.48523431558623",
+    };
+
+    const viewport = document.getElementById("viewport");
+    const statusEl = document.getElementById("status");
+    const msgEl = document.getElementById("msg");
+
+    let renderer, scene, camera, controls, contentRoot;
+    let rafId = 0;
+
+    function showErr(t) {
+      msgEl.textContent = t || "";
+      msgEl.hidden = !t;
+    }
+
+    function disposeObject3D(obj) {
+      obj.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        const m = o.material;
+        if (m) {
+          if (Array.isArray(m)) m.forEach((x) => x.dispose());
+          else m.dispose();
+        }
+      });
+    }
+
+    function initThree() {
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x0b0f14);
+
+      camera = new THREE.PerspectiveCamera(50, viewport.clientWidth / viewport.clientHeight, 0.01, 200);
+      camera.position.set(2.8, 1.6, 2.4);
+
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setSize(viewport.clientWidth, viewport.clientHeight);
+      viewport.appendChild(renderer.domElement);
+
+      controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.06;
+      controls.minDistance = 1.2;
+      controls.maxDistance = 12;
+
+      contentRoot = new THREE.Group();
+      scene.add(contentRoot);
+
+      const amb = new THREE.AmbientLight(0xffffff, 0.35);
+      scene.add(amb);
+      const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+      sun.position.set(5, 3, 4);
+      scene.add(sun);
+
+      window.addEventListener("resize", onResize);
+      function tick() {
+        rafId = requestAnimationFrame(tick);
+        controls.update();
+        renderer.render(scene, camera);
+      }
+      tick();
+    }
+
+    function onResize() {
+      if (!camera || !renderer) return;
+      const w = viewport.clientWidth;
+      const h = viewport.clientHeight;
+      camera.aspect = w / Math.max(h, 1);
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    }
+
+    function clearOrbit() {
+      if (!contentRoot) return;
+      while (contentRoot.children.length) {
+        const ch = contentRoot.children[0];
+        contentRoot.remove(ch);
+        disposeObject3D(ch);
+      }
+    }
+
+    function kmToUnit(p, R) {
+      return new THREE.Vector3(p.x / R, p.y / R, p.z / R);
+    }
+
+    async function loadOrbit() {
+      const name = document.getElementById("sat-name").value.trim() || "SAT";
+      const line1 = document.getElementById("line1").value.trim();
+      const line2 = document.getElementById("line2").value.trim();
+      const samples = document.getElementById("samples").value;
+      showErr("");
+      document.getElementById("btn-load").disabled = true;
+      statusEl.textContent = "Computing…";
+
+      try {
+        const r = await fetch("/api/orbit3d", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, line1, line2, samples: Number(samples) }),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || r.statusText);
+
+        if (!renderer) initThree();
+        clearOrbit();
+
+        const R = d.earth_radius_km;
+        const earthGeom = new THREE.SphereGeometry(1, 64, 64);
+        const earthMat = new THREE.MeshStandardMaterial({
+          color: 0x1a3a5c,
+          roughness: 0.85,
+          metalness: 0.05,
+        });
+        const earth = new THREE.Mesh(earthGeom, earthMat);
+        contentRoot.add(earth);
+
+        const wire = new THREE.LineSegments(
+          new THREE.WireframeGeometry(earthGeom),
+          new THREE.LineBasicMaterial({ color: 0x243044, transparent: true, opacity: 0.35 })
+        );
+        contentRoot.add(wire);
+
+        const pts = d.points.map((p) => kmToUnit(p, R));
+        const orbitGeom = new THREE.BufferGeometry().setFromPoints(pts);
+        const orbitMat = new THREE.LineBasicMaterial({ color: 0x3d9dff });
+        const orbitLine = new THREE.Line(orbitGeom, orbitMat);
+        contentRoot.add(orbitLine);
+
+        const now = kmToUnit(d.satellite_now_km, R);
+        const satGeom = new THREE.SphereGeometry(0.035, 16, 16);
+        const satMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x224466, emissiveIntensity: 0.4 });
+        const sat = new THREE.Mesh(satGeom, satMat);
+        sat.position.copy(now);
+        contentRoot.add(sat);
+
+        statusEl.textContent =
+          d.name +
+          " · ~" +
+          d.period_minutes_approx +
+          " min/rev · alt ~" +
+          d.satellite_altitude_km +
+          " km · " +
+          d.point_count +
+          " samples · " +
+          d.frame;
+
+        camera.lookAt(0, 0, 0);
+        controls.target.set(0, 0, 0);
+        controls.update();
+      } catch (e) {
+        showErr(e.message || String(e));
+        statusEl.textContent = "Error — see message above.";
+      } finally {
+        document.getElementById("btn-load").disabled = false;
+      }
+    }
+
+    document.getElementById("btn-load").addEventListener("click", loadOrbit);
+    document.getElementById("btn-example").addEventListener("click", () => {
+      document.getElementById("sat-name").value = EXAMPLE.name;
+      document.getElementById("line1").value = EXAMPLE.line1;
+      document.getElementById("line2").value = EXAMPLE.line2;
+    });
+
+    document.getElementById("btn-example").click();
+    loadOrbit();
+  </script>
+</body>
+</html>
