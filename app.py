@@ -24,6 +24,31 @@ SESSION.headers.setdefault(
 
 LAUNCH_LIB = "https://ll.thespacedevs.com/2.2.0"
 
+# CelesTrak updates GP data about every 2 hours and asks clients not to re-download the
+# same query repeatedly; cache search results briefly and retry transient connection drops.
+_search_cache: dict[str, tuple[float, str]] = {}
+SEARCH_CACHE_TTL_SEC = 1800.0
+SEARCH_RETRIES = 3
+
+
+def _celestrak_tle_by_name(q: str) -> str:
+    key = q.lower()
+    hit = _search_cache.get(key)
+    if hit and time.monotonic() < hit[0]:
+        return hit[1]
+    last_exc: Exception | None = None
+    for attempt in range(SEARCH_RETRIES):
+        try:
+            r = SESSION.get(CELESTRAK_GP, params={"NAME": q, "FORMAT": "tle"}, timeout=30)
+            r.raise_for_status()
+            _search_cache[key] = (time.monotonic() + SEARCH_CACHE_TTL_SEC, r.text)
+            return r.text
+        except (requests.ConnectionError, requests.Timeout) as e:
+            last_exc = e
+            time.sleep(0.5 * (attempt + 1))
+    assert last_exc is not None
+    raise last_exc
+
 # Mission outcomes: avoid hammering Launch Library; second load within window is instant.
 _outcomes_cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
 OUTCOMES_CACHE_TTL_SEC = 900.0
@@ -43,9 +68,17 @@ def _normalize_outcome(abbrev: str | None) -> str:
 def _fetch_previous_launches(
     max_launches: int,
     provider_sub: str | None,
-) -> list[dict[str, Any]]:
-    """Paginate Launch Library `launch/previous` (newest first)."""
+    not_before: datetime | None = None,
+) -> tuple[list[dict[str, Any]], bool]:
+    """
+    Paginate Launch Library `launch/previous` (newest first).
+
+    Stops once launches are older than `not_before` (saves rate-limited API calls).
+    Returns (launches, reached_cutoff); reached_cutoff is False when `max_launches`
+    or the end of the data ran out before the window start was reached.
+    """
     out: list[dict[str, Any]] = []
+    reached_cutoff = not_before is None
     offset = 0
     limit = min(100, max_launches)
     while len(out) < max_launches:
@@ -60,16 +93,24 @@ def _fetch_previous_launches(
         if not batch:
             break
         for launch in batch:
+            if not_before is not None and launch.get("net"):
+                try:
+                    net = datetime.fromisoformat(launch["net"].replace("Z", "+00:00"))
+                except ValueError:
+                    net = None
+                if net is not None and net < not_before:
+                    reached_cutoff = True
+                    break
             prov = (launch.get("launch_service_provider") or {}).get("name") or ""
             if provider_sub and provider_sub.lower() not in prov.lower():
                 continue
             out.append(launch)
             if len(out) >= max_launches:
                 break
-        if not data.get("next"):
+        if reached_cutoff or len(out) >= max_launches or not data.get("next"):
             break
         offset += limit
-    return out
+    return out, reached_cutoff
 
 ts = load.timescale()
 _eph = None
@@ -157,7 +198,8 @@ def subsolar_point():
         t = ts.now()
         ra, dec, _ = earth.at(t).observe(sun).apparent().radec()
         gast_deg = float(t.gast) * 15.0
-        lon = (gast_deg - float(ra.degrees) + 180.0) % 360.0 - 180.0
+        # Sun's Greenwich hour angle is GAST - RA; the subsolar longitude is its negative.
+        lon = (float(ra.degrees) - gast_deg + 180.0) % 360.0 - 180.0
         lat = float(dec.degrees)
         utc_iso = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
         return jsonify(
@@ -209,17 +251,35 @@ def launch_outcomes():
             hit["cached"] = True
             return jsonify(hit)
 
-    try:
-        launches = _fetch_previous_launches(max_launches, provider)
-    except requests.RequestException as e:
-        return jsonify({"error": str(e)}), 502
-
     now = datetime.now(timezone.utc)
     cutoff = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     for _ in range(months_back - 1):
         y = cutoff.year - 1 if cutoff.month == 1 else cutoff.year
         m = 12 if cutoff.month == 1 else cutoff.month - 1
         cutoff = cutoff.replace(year=y, month=m)
+
+    try:
+        launches, reached_cutoff = _fetch_previous_launches(max_launches, provider, cutoff)
+    except requests.RequestException as e:
+        return jsonify({"error": str(e)}), 502
+
+    # If the launch cap ran out before the window start, earlier months would read as
+    # zero launches. Start the chart at the first fully covered month instead.
+    window_truncated = False
+    coverage_start = cutoff
+    if not reached_cutoff and launches:
+        nets = []
+        for launch in launches:
+            try:
+                nets.append(datetime.fromisoformat((launch.get("net") or "").replace("Z", "+00:00")))
+            except ValueError:
+                continue
+        if nets and min(nets) > cutoff:
+            oldest = min(nets)
+            y, m = (oldest.year, oldest.month + 1) if oldest.month < 12 else (oldest.year + 1, 1)
+            coverage_start = oldest.replace(year=y, month=m, day=1, hour=0, minute=0, second=0, microsecond=0)
+            window_truncated = True
+    effective_cutoff = coverage_start
 
     monthly: dict[str, dict[str, int]] = {}
     totals = {"success": 0, "failure": 0, "partial": 0, "other": 0}
@@ -235,7 +295,7 @@ def launch_outcomes():
             net = datetime.fromisoformat(net_s.replace("Z", "+00:00"))
         except ValueError:
             continue
-        if net < cutoff:
+        if net < effective_cutoff:
             continue
         key = net.strftime("%Y-%m")
         monthly.setdefault(key, {"success": 0, "failure": 0, "partial": 0, "other": 0})
@@ -265,7 +325,7 @@ def launch_outcomes():
 
     # Continuous month range for charts (fill zeros where no launches)
     filled: dict[str, dict[str, int]] = {}
-    y, m = cutoff.year, cutoff.month
+    y, m = effective_cutoff.year, effective_cutoff.month
     end_y, end_m = now.year, now.month
     while (y, m) <= (end_y, end_m):
         key = f"{y:04d}-{m:02d}"
@@ -290,6 +350,10 @@ def launch_outcomes():
     payload = {
         "source": "Launch Library 2 (The Space Devs)",
         "months_requested": months_back,
+        "months_covered": len(month_keys),
+        "window_truncated": window_truncated,
+        "max_launches": max_launches,
+        "coverage_start": effective_cutoff.strftime("%Y-%m"),
         "launch_count_used": attempted,
         "totals": totals,
         "attempted": attempted,
@@ -310,16 +374,11 @@ def search():
     if len(q) < 2:
         return jsonify({"error": "Query must be at least 2 characters.", "satellites": []}), 400
     try:
-        r = SESSION.get(
-            CELESTRAK_GP,
-            params={"NAME": q, "FORMAT": "tle"},
-            timeout=30,
-        )
-        r.raise_for_status()
+        text = _celestrak_tle_by_name(q)
     except requests.RequestException as e:
         return jsonify({"error": str(e), "satellites": []}), 502
 
-    blocks = parse_tle_blocks(r.text)
+    blocks = parse_tle_blocks(text)
     out: list[dict[str, Any]] = []
     for b in blocks[:100]:
         nid = norad_from_line1(b["line1"])
@@ -499,6 +558,7 @@ def orbit3d_vectors():
                 "z": float(r_now[2]),
             },
             "satellite_altitude_km": round(alt_km, 2),
+            **_tle_epoch_info(sat),
         }
     )
 
@@ -672,4 +732,10 @@ def pass_ground_track():
 
 
 if __name__ == "__main__":
-    app.run(debug=True, host="0.0.0.0", port=5000)
+    # Local development only. In production run a WSGI server instead, e.g.:
+    #   gunicorn -w 1 --threads 8 -b 0.0.0.0:8000 app:app
+    # Debug mode (interactive debugger) is opt-in via FLASK_DEBUG=1 and binds to localhost.
+    import os
+
+    debug = os.environ.get("FLASK_DEBUG") == "1"
+    app.run(debug=debug, host="127.0.0.1" if debug else "0.0.0.0", port=int(os.environ.get("PORT", 5000)))

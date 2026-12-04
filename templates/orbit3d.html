@@ -119,7 +119,7 @@
       <option value="512">512</option>
     </select></label>
     <button type="button" id="btn-load">Load orbit</button>
-    <button type="button" class="secondary" id="btn-example">ISS example TLE</button>
+    <button type="button" class="secondary" id="btn-example">Latest ISS TLE</button>
     <p class="err" id="msg" hidden></p>
   </div>
   <div id="viewport">
@@ -267,6 +267,13 @@
         sat.position.copy(now);
         contentRoot.add(sat);
 
+        const ageNote =
+          d.tle_epoch_utc
+            ? " · TLE epoch " + d.tle_epoch_utc.replace("T", " ").replace("Z", " UTC") + " (" + d.tle_age_days + " d old)"
+            : "";
+        if (d.tle_stale) {
+          showErr("TLE is older than ~" + d.tle_stale_after_days + " days; the orbit shown is approximate. Use \u201cLatest ISS TLE\u201d or paste a fresh element set.");
+        }
         statusEl.textContent =
           d.name +
           " · ~" +
@@ -275,8 +282,8 @@
           d.satellite_altitude_km +
           " km · " +
           d.point_count +
-          " samples · " +
-          d.frame;
+          " samples" +
+          ageNote;
 
         camera.lookAt(0, 0, 0);
         controls.target.set(0, 0, 0);
@@ -290,14 +297,35 @@
     }
 
     document.getElementById("btn-load").addEventListener("click", loadOrbit);
-    document.getElementById("btn-example").addEventListener("click", () => {
-      document.getElementById("sat-name").value = EXAMPLE.name;
-      document.getElementById("line1").value = EXAMPLE.line1;
-      document.getElementById("line2").value = EXAMPLE.line2;
+    function fillTle(t) {
+      document.getElementById("sat-name").value = t.name;
+      document.getElementById("line1").value = t.line1;
+      document.getElementById("line2").value = t.line2;
+    }
+
+    // Fetch the current ISS element set via /api/search (CelesTrak); fall back to the bundled example.
+    async function fillLatestIss() {
+      try {
+        const r = await fetch("/api/search?" + new URLSearchParams({ q: "ISS (ZARYA)" }));
+        const d = await r.json();
+        const hit = r.ok && (d.satellites || []).find((s) => s.norad_id === "25544");
+        if (hit) {
+          fillTle(hit);
+          return true;
+        }
+      } catch (e) {
+        console.warn("latest TLE:", e);
+      }
+      fillTle(EXAMPLE);
+      return false;
+    }
+
+    document.getElementById("btn-example").addEventListener("click", async () => {
+      await fillLatestIss();
+      loadOrbit();
     });
 
-    document.getElementById("btn-example").click();
-    loadOrbit();
+    fillLatestIss().then(loadOrbit);
   </script>
 </body>
 </html>

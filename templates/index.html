@@ -315,7 +315,8 @@
   </footer>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script>
-    const map = L.map("map", { worldCopyJump: true }).setView([20, 0], 2);
+    // minZoom 1: at zoom 0 a phone-width map shows an empty band below the world.
+    const map = L.map("map", { worldCopyJump: true, minZoom: 1 }).setView([20, 0], 2);
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a>',
@@ -410,6 +411,24 @@
       sel.disabled = sats.length === 0;
     }
 
+    // Ground tracks jump from +180° to -180° at the antimeridian; Leaflet would draw that
+    // as a line across the whole map. Unwrap longitudes so the polyline stays continuous.
+    function unwrapLatLngs(path) {
+      const out = [];
+      let offset = 0;
+      let prev = null;
+      path.forEach((p) => {
+        if (prev !== null) {
+          const d = p.lon - prev;
+          if (d > 180) offset -= 360;
+          else if (d < -180) offset += 360;
+        }
+        prev = p.lon;
+        out.push([p.lat, p.lon + offset]);
+      });
+      return out;
+    }
+
     async function postJson(url, body) {
       const r = await fetch(url, {
         method: "POST",
@@ -462,7 +481,7 @@
           line2: selected.line2,
           samples: 200,
         });
-        const latlngs = orb.path.map((p) => [p.lat, p.lon]);
+        const latlngs = unwrapLatLngs(orb.path);
         if (orbitLine) orbitLine.remove();
         orbitLine = L.polyline(latlngs, { color: "#3d9dff", weight: 2, opacity: 0.75 }).addTo(map);
         map.fitBounds(orbitLine.getBounds().pad(0.15));
@@ -605,7 +624,7 @@
               los_utc: best.los_utc,
               samples: 120,
             });
-            const latlngs = gt.path.map((x) => [x.lat, x.lon]);
+            const latlngs = unwrapLatLngs(gt.path);
             passLine = L.polyline(latlngs, { color: "#f97316", weight: 3, opacity: 0.9 }).addTo(map);
             observerMarker = L.circleMarker([lat, lon], {
               radius: 7,

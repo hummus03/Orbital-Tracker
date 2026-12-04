@@ -5,3 +5,9 @@ __pycache__/
 # Skyfield downloads JPL ephemeris on first /api/subsolar use (~17 MB)
 de421.bsp
 *.bsp
+.env
+.env.*
+
+# promo capture working files
+promo/.raw/
+promo/dist/

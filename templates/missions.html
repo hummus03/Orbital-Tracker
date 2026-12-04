@@ -113,6 +113,8 @@
       display: block;
     }
     .table-block {
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
       content-visibility: auto;
       contain-intrinsic-size: 360px;
     }
@@ -149,9 +151,9 @@
   </header>
   <div class="controls">
     <label>Window <select id="months">
-      <option value="12">12 months</option>
+      <option value="12" selected>12 months</option>
       <option value="24">24 months</option>
-      <option value="36" selected>36 months</option>
+      <option value="36">36 months</option>
       <option value="48">48 months</option>
     </select></label>
     <label>Provider contains <input type="text" id="provider" placeholder="e.g. SpaceX (optional)" size="22" /></label>
@@ -230,7 +232,12 @@
           d.launch_count_used +
           " launches in selected window · " +
           (provider ? "filter: “" + provider + "”" : "all providers") +
-          (d.cached ? " · cached (15 min)" : "");
+          (d.cached ? " · cached (15 min)" : "") +
+          (d.window_truncated
+            ? " · only " + d.months_covered + " of " + d.months_requested +
+              " months covered (from " + d.coverage_start + "): the " + d.max_launches +
+              "-launch fetch limit was reached"
+            : "");
 
         document.getElementById("c-n").textContent = d.attempted;
         document.getElementById("c-sr").textContent = d.success_rate_pct + "%";
