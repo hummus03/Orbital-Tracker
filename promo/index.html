@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Orbital Tracker: live satellite tracking and pass prediction</title>
+  <meta name="description" content="A Flask web app that tracks satellites from CelesTrak TLEs with SGP4, predicts passes over any location, draws orbits in 3D and charts recent launch outcomes." />
+  <meta name="color-scheme" content="light dark" />
+  <!-- Social previews: replace og-image.jpg with its absolute URL once hosted (e.g. https://YOUR-SITE/projects/orbital-tracker/og-image.jpg). -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Orbital Tracker" />
+  <meta property="og:description" content="Live satellite tracking, pass prediction, 3D orbits and launch outcomes. Flask + Skyfield (SGP4), Leaflet, Three.js, Chart.js." />
+  <meta property="og:image" content="og-image.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Orbital Tracker dashboard showing the ISS ground track on a world map and pass predictions for Greenwich." />
+  <meta name="twitter:card" content="summary_large_image" />
+  <style>
+    :root {
+      --bg: #f6f8fb; --surface: #ffffff; --border: #dbe2ec; --text: #0f1722; --muted: #536176;
+      --accent: #1f6fd1; --accent-soft: #e6f0fd; --shadow: 0 10px 30px rgba(15, 23, 34, .10);
+    }
+    :root[data-theme="dark"] {
+      --bg: #0b0f14; --surface: #121922; --border: #243044; --text: #e8edf4; --muted: #8b9cb3;
+      --accent: #5aaeff; --accent-soft: #14243a; --shadow: 0 10px 30px rgba(0, 0, 0, .45);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #0b0f14; --surface: #121922; --border: #243044; --text: #e8edf4; --muted: #8b9cb3;
+        --accent: #5aaeff; --accent-soft: #14243a; --shadow: 0 10px 30px rgba(0, 0, 0, .45);
+      }
+    }
+    * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      overflow-x: hidden;
+    }
+    a { color: var(--accent); }
+    img, video { max-width: 100%; display: block; }
+    .wrap { width: min(1120px, 100% - 2.5rem); margin: 0 auto; }
+    header.top {
+      position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent);
+      backdrop-filter: blur(8px); border-bottom: 1px solid var(--border);
+    }
+    header.top .wrap { display: flex; align-items: center; gap: 1rem; padding: .7rem 0; }
+    header.top strong { font-size: 1rem; letter-spacing: -.01em; }
+    header.top nav { margin-left: auto; display: flex; gap: 1rem; align-items: center; font-size: .9rem; flex-wrap: wrap; justify-content: flex-end; }
+    header.top nav a { text-decoration: none; }
+    .theme-btn {
+      border: 1px solid var(--border); background: var(--surface); color: var(--text);
+      border-radius: 999px; padding: .3rem .7rem; font: inherit; font-size: .85rem; cursor: pointer;
+    }
+    .hero { padding: 3.2rem 0 2rem; }
+    .eyebrow { color: var(--accent); font-weight: 600; font-size: .85rem; letter-spacing: .06em; text-transform: uppercase; margin: 0 0 .6rem; }
+    h1 { font-size: clamp(2.1rem, 5vw, 3.4rem); line-height: 1.08; letter-spacing: -.03em; margin: 0 0 1rem; }
+    .lede { font-size: clamp(1.05rem, 2.2vw, 1.25rem); color: var(--muted); max-width: 46rem; margin: 0 0 1.5rem; }
+    .cta { display: flex; gap: .75rem; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex; align-items: center; gap: .4rem; padding: .65rem 1.1rem; border-radius: 10px;
+      font-weight: 600; text-decoration: none; border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    :root[data-theme="dark"] .btn.primary { color: #041018; }
+    @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .btn.primary { color: #041018; } }
+    .frame {
+      border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: #0b0f14;
+      box-shadow: var(--shadow);
+    }
+    .frame video, .frame img { width: 100%; height: auto; }
+    figure { margin: 0; }
+    .hero .frame { margin-top: 2rem; }
+    figcaption { color: var(--muted); font-size: .85rem; margin-top: .6rem; }
+    section { padding: 3rem 0; border-top: 1px solid var(--border); }
+    h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.02em; margin: 0 0 .5rem; }
+    .sub { color: var(--muted); margin: 0 0 1.8rem; max-width: 46rem; }
+    .split { display: grid; grid-template-columns: 1.6fr 1fr; gap: 2rem; align-items: start; }
+    .phone-split { display: grid; grid-template-columns: minmax(0, 330px) 1fr; gap: 2.5rem; align-items: center; }
+    .phone-split .frame { border-radius: 22px; }
+    @media (max-width: 860px) {
+      .split, .phone-split { grid-template-columns: 1fr; }
+      .phone-split .frame { max-width: 330px; margin: 0 auto; }
+    }
+    ul.steps { margin: 0; padding-left: 1.2rem; }
+    ul.steps li { margin: 0 0 .6rem; }
+    .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.1rem 1.2rem; }
+    .card h3 { margin: 0 0 .35rem; font-size: 1.05rem; }
+    .card p { margin: 0; color: var(--muted); font-size: .95rem; }
+    .tag { display: inline-block; font-size: .72rem; font-weight: 600; padding: .05rem .45rem; border-radius: 999px; background: var(--accent-soft); color: var(--accent); margin-left: .35rem; vertical-align: middle; }
+    .gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+    .gallery.phones { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 1rem; }
+    @media (max-width: 700px) {
+      .gallery { grid-template-columns: 1fr; }
+      .gallery.phones { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .gallery figure { margin: 0; }
+    .gallery a { display: block; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: #0b0f14; }
+    .gallery img { width: 100%; height: auto; transition: transform .25s; }
+    .gallery a:hover img { transform: scale(1.015); }
+    .stack { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .8rem; }
+    .stack div { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: .8rem 1rem; }
+    .stack b { display: block; }
+    .stack span { color: var(--muted); font-size: .9rem; }
+    .credits { font-size: .92rem; color: var(--muted); }
+    .credits li { margin-bottom: .4rem; }
+    .note { background: var(--accent-soft); border-radius: 10px; padding: .9rem 1.1rem; color: var(--text); font-size: .93rem; }
+    footer { padding: 2rem 0 3rem; color: var(--muted); font-size: .85rem; border-top: 1px solid var(--border); }
+    code { font-size: .9em; background: var(--accent-soft); padding: .05rem .3rem; border-radius: 4px; overflow-wrap: anywhere; }
+    @media (prefers-reduced-motion: reduce) { .gallery img { transition: none; } }
+  </style>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("theme");
+        if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <strong>Orbital Tracker</strong>
+      <nav>
+        <a href="#feature">Pass predictor</a>
+        <a href="#gallery">Screenshots</a>
+        <a href="#stack">Tech</a>
+        <a href="https://github.com/hummus03/Orbital-Tracker">Code</a>
+        <button class="theme-btn" type="button" id="theme-btn" aria-label="Toggle light or dark theme">Theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap hero">
+      <p class="eyebrow">Python · Flask · orbital mechanics</p>
+      <h1>Where is the ISS right now, and when does it pass over you?</h1>
+      <p class="lede">
+        Orbital Tracker is a web dashboard that pulls current orbital elements (TLEs) from CelesTrak, propagates them with
+        SGP4 via Skyfield, and shows the satellite's live position, its next orbit, upcoming passes over any location,
+        a 3D view of the orbit, and charts of recent launch outcomes.
+      </p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/hummus03/Orbital-Tracker">View the code</a>
+        <a class="btn" href="#feature">See the pass predictor</a>
+      </div>
+      <figure class="frame" style="margin-bottom:0">
+        <video autoplay muted loop playsinline preload="metadata" poster="media/video/desktop-walkthrough-poster.jpg"
+               width="1920" height="1080" aria-label="Walkthrough: searching for the ISS, predicting passes over Greenwich, rotating the 3D orbit and scrolling the launch outcome charts.">
+          <source src="media/video/desktop-walkthrough.mp4" type="video/mp4" />
+          <source src="media/video/desktop-walkthrough.webm" type="video/webm" />
+        </video>
+      </figure>
+      <figcaption>Desktop walkthrough (32 s, no sound). Real recording of the production build; loading time trimmed.</figcaption>
+    </div>
+
+    <section id="feature">
+      <div class="wrap">
+        <h2>Pass prediction from a live orbit</h2>
+        <p class="sub">The main feature: pick a satellite, enter an observer location, and get rise, peak and set times for the next days, with the best pass drawn on the map.</p>
+        <div class="split">
+          <figure class="frame" style="margin:0">
+            <video autoplay muted loop playsinline preload="metadata" poster="media/video/feature-pass-predictor-poster.jpg"
+                   width="1920" height="1080" aria-label="Searching for ISS (ZARYA), seeing its live position and orbit, entering the Greenwich coordinates, predicting passes, and zooming into the orange ground track over London.">
+              <source src="media/video/feature-pass-predictor.mp4" type="video/mp4" />
+              <source src="media/video/feature-pass-predictor.webm" type="video/webm" />
+            </video>
+          </figure>
+          <ul class="steps">
+            <li><b>Search</b> CelesTrak by name. Up to 100 matches, each with its NORAD catalog number.</li>
+            <li><b>Live position</b>: latitude, longitude and altitude of the sub-satellite point, refreshed every 60 s, plus the TLE epoch and age (warns past 14 days).</li>
+            <li><b>Next orbit</b> drawn as a ground track, sampled over one orbital period.</li>
+            <li><b>Passes</b> over an observer for 1–14 days above a chosen minimum elevation (Skyfield <code>find_events</code>), with azimuths at rise, peak and set.</li>
+            <li><b>Best pass</b> (highest peak elevation) drawn as an orange ground track.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="phone">
+      <div class="wrap phone-split">
+        <figure class="frame" style="margin:0">
+          <video autoplay muted loop playsinline preload="metadata" poster="media/video/phone-tour-poster.jpg"
+                 width="780" height="1688" aria-label="Phone tour: tracker with pass results and map, the 3D orbit viewer, and the launch outcome charts on a 390 pixel wide screen.">
+            <source src="media/video/phone-tour.mp4" type="video/mp4" />
+            <source src="media/video/phone-tour.webm" type="video/webm" />
+          </video>
+        </figure>
+        <div>
+          <h2>Works on a phone</h2>
+          <p class="sub">The same three pages at 390&nbsp;px wide: the sidebar stacks above the map, and wide tables scroll sideways.</p>
+          <ul class="steps">
+            <li><b>Tracker</b>: position readout, pass table and map with a key.</li>
+            <li><b>3D orbit</b>: Three.js scene with orbit controls (drag to rotate, pinch or scroll to zoom).</li>
+            <li><b>Mission outcomes</b>: summary cards, monthly and total-mix charts.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="wrap">
+        <h2>What it does</h2>
+        <p class="sub">Every item below is implemented in the repository. Items tagged <span class="tag" style="margin:0">optional</span> exist in the app but are not shown in the recordings.</p>
+        <div class="features">
+          <div class="card"><h3>Live satellite position</h3><p>SGP4 propagation of CelesTrak TLEs with Skyfield; sub-satellite point and altitude, auto-refreshing every minute.</p></div>
+          <div class="card"><h3>Ground track</h3><p>One orbital period sampled and drawn on an OpenStreetMap / Leaflet map, continuous across the ±180° meridian.</p></div>
+          <div class="card"><h3>Pass predictor</h3><p>Rise, culmination and set times with elevation and azimuths for any latitude and longitude; best pass shown on the map.</p></div>
+          <div class="card"><h3>Subsolar point</h3><p>The yellow marker shows where the Sun is overhead right now, computed from the JPL DE421 ephemeris.</p></div>
+          <div class="card"><h3>3D orbit viewer</h3><p>One revolution in geocentric coordinates rendered with Three.js, loaded from the latest ISS TLE.</p></div>
+          <div class="card"><h3>Launch outcomes</h3><p>Launch Library 2 data aggregated by month and provider: success rate, failures and recent failure notes.</p></div>
+          <div class="card"><h3>Provider filter <span class="tag">optional</span></h3><p>Mission outcomes can be filtered by provider name and a 12–48 month window. Not shown in the recordings.</p></div>
+          <div class="card"><h3>Any satellite, any TLE <span class="tag">optional</span></h3><p>Pick any of the search matches on the map, or paste your own two-line element set into the 3D viewer. The demo only uses the ISS.</p></div>
+          <div class="card"><h3>Use my location <span class="tag">optional</span></h3><p>Fills the observer from the browser's geolocation, with permission. Not shown; the demo uses a public landmark.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="gallery">
+      <div class="wrap">
+        <h2>Screenshots</h2>
+        <p class="sub">Captured from the running production build on 4 December 2026 (UTC). Click any image for the full-resolution 2× PNG.</p>
+        <div class="gallery">
+          <figure><a href="media/screenshots/desktop-01-tracker-live.png"><img loading="lazy" src="media/web/desktop-01-tracker-live.jpg" width="1920" height="1080" alt="Orbital Tracker dashboard: live ISS position readout beside a world map showing the ISS marker and its next orbit as a blue ground track." /></a><figcaption>Live ISS position and next orbit</figcaption></figure>
+          <figure><a href="media/screenshots/desktop-02-pass-predictor.png"><img loading="lazy" src="media/web/desktop-02-pass-predictor.jpg" width="1920" height="1080" alt="Pass predictor results for an observer at the Royal Observatory Greenwich: a table of upcoming ISS passes and the best pass drawn as an orange ground track." /></a><figcaption>Pass predictions for Greenwich</figcaption></figure>
+          <figure><a href="media/screenshots/desktop-03-pass-track-zoom.png"><img loading="lazy" src="media/web/desktop-03-pass-track-zoom.jpg" width="1920" height="1080" alt="Map zoomed in on Western Europe showing the orange ground track of the highest ISS pass crossing over London, with the observer marked in green." /></a><figcaption>Best pass ground track over London</figcaption></figure>
+          <figure><a href="media/screenshots/desktop-04-orbit-3d.png"><img loading="lazy" src="media/web/desktop-04-orbit-3d.jpg" width="1920" height="1080" alt="3D orbit viewer: a dark-blue globe with one revolution of the ISS orbit drawn as a blue ring and the current position as a white dot." /></a><figcaption>3D orbit viewer (Three.js)</figcaption></figure>
+          <figure><a href="media/screenshots/desktop-05-missions.png"><img loading="lazy" src="media/web/desktop-05-missions.jpg" width="1920" height="1080" alt="Mission outcomes page: summary cards, a monthly stacked bar chart and a doughnut chart of launch outcomes for 2026 from Launch Library 2." /></a><figcaption>Launch outcomes, 12-month window</figcaption></figure>
+          <figure><a href="media/screenshots/desktop-06-missions-full.png"><img loading="lazy" src="media/web/desktop-06-missions-full.jpg" width="1920" height="1509" alt="Full mission outcomes page including the top providers table and the table of recent launch failures with notes." /></a><figcaption>Provider table and recent failures</figcaption></figure>
+        </div>
+        <div class="gallery phones">
+          <figure><a href="media/screenshots/phone-01-tracker.png"><img loading="lazy" src="media/web/phone-01-tracker.jpg" width="780" height="1688" alt="Phone view of the tracker: search box, live ISS position readout and the pass predictor form with results." /></a></figure>
+          <figure><a href="media/screenshots/phone-02-map.png"><img loading="lazy" src="media/web/phone-02-map.jpg" width="780" height="1688" alt="Phone view of the map with the ISS orbit, the Greenwich pass track and the map key." /></a></figure>
+          <figure><a href="media/screenshots/phone-03-pass-table.png"><img loading="lazy" src="media/web/phone-03-pass-table.jpg" width="780" height="1688" alt="Phone view of the pass prediction table listing ISS passes over Greenwich for the next 7 days." /></a></figure>
+          <figure><a href="media/screenshots/phone-04-orbit-3d.png"><img loading="lazy" src="media/web/phone-04-orbit-3d.jpg" width="780" height="1688" alt="Phone view of the 3D orbit viewer with the ISS orbit around the globe and the TLE epoch status line." /></a></figure>
+          <figure><a href="media/screenshots/phone-05-missions.png"><img loading="lazy" src="media/web/phone-05-missions.jpg" width="780" height="1688" alt="Phone view of the mission outcomes summary cards and the monthly bar chart." /></a></figure>
+          <figure><a href="media/screenshots/phone-06-missions-charts.png"><img loading="lazy" src="media/web/phone-06-missions-charts.jpg" width="780" height="1688" alt="Phone view of the monthly outcomes chart and the total-mix doughnut chart." /></a></figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="stack">
+      <div class="wrap">
+        <h2>Tech stack</h2>
+        <p class="sub">A small Flask backend does the orbital maths; the browser does the drawing. No database, accounts or API keys.</p>
+        <div class="stack">
+          <div><b>Python 3 · Flask 3</b><span>JSON API + server-rendered pages; gunicorn in production</span></div>
+          <div><b>Skyfield (SGP4)</b><span>TLE propagation, pass events, JPL DE421 sun position</span></div>
+          <div><b>requests</b><span>CelesTrak and Launch Library 2 clients with in-memory caches</span></div>
+          <div><b>Leaflet 1.9 + OpenStreetMap</b><span>Ground tracks, markers, map key</span></div>
+          <div><b>Three.js 0.160</b><span>3D orbit scene with OrbitControls</span></div>
+          <div><b>Chart.js 4.4</b><span>Stacked monthly bars and outcome doughnut</span></div>
+          <div><b>Vanilla JS + CSS</b><span>No front-end build step; responsive down to phone width</span></div>
+        </div>
+        <p style="margin-top:1.5rem">
+          <a class="btn primary" href="https://github.com/hummus03/Orbital-Tracker">Source on GitHub</a>
+        </p>
+      </div>
+    </section>
+
+    <section id="credits">
+      <div class="wrap credits">
+        <h2 style="color:var(--text)">Photo credits &amp; data</h2>
+        <p class="note">
+          <b>No photographs are used.</b> Every image and video here is a screen capture of the app itself.
+          The inputs are demo data chosen for the recordings: the ISS (ZARYA) and a public landmark as the observer
+          (Royal Observatory Greenwich, 51.4769°&nbsp;N, 0.0005°&nbsp;W). The app has no user accounts or stored
+          personal data. The values on screen are real public data as fetched on 4&nbsp;December&nbsp;2026 (UTC) and
+          will differ when you run it.
+        </p>
+        <ul>
+          <li>Map imagery in the screenshots and videos: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>.</li>
+          <li>Orbital elements (TLEs): <a href="https://celestrak.org/">CelesTrak</a>.</li>
+          <li>Launch records: <a href="https://thespacedevs.com">Launch Library 2 by The Space Devs</a>.</li>
+          <li>Sun position: JPL DE421 planetary ephemeris (NASA JPL), via <a href="https://rhodesmill.org/skyfield/">Skyfield</a>.</li>
+          <li>Libraries: Leaflet (BSD-2-Clause), Three.js (MIT), Chart.js (MIT), Flask (BSD-3-Clause), Skyfield (MIT).</li>
+          <li>The small white dot in the desktop recordings is a pointer overlay added during capture, because headless Chrome draws no cursor.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">Orbital Tracker · <a href="https://github.com/hummus03/Orbital-Tracker">github.com/hummus03/Orbital-Tracker</a></div>
+  </footer>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var btn = document.getElementById("theme-btn");
+      function current() {
+        var t = root.getAttribute("data-theme");
+        if (t) return t;
+        return window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      }
+      function label() { btn.textContent = current() === "dark" ? "Light mode" : "Dark mode"; }
+      btn.addEventListener("click", function () {
+        var next = current() === "dark" ? "light" : "dark";
+        root.setAttribute("data-theme", next);
+        try { localStorage.setItem("theme", next); } catch (e) {}
+        label();
+      });
+      label();
+      // Respect reduced-motion: keep videos paused on their posters, with controls to play.
+      if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        document.querySelectorAll("video").forEach(function (v) { v.removeAttribute("autoplay"); v.pause(); v.controls = true; });
+      }
+    })();
+  </script>
+</body>
+</html>

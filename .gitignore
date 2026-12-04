@@ -7,3 +7,7 @@ de421.bsp
 *.bsp
 .env
 .env.*
+
+# promo capture working files
+promo/.raw/
+promo/dist/
