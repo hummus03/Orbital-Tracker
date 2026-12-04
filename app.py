@@ -500,6 +500,7 @@ def orbit3d_vectors():
                 "z": float(r_now[2]),
             },
             "satellite_altitude_km": round(alt_km, 2),
+            **_tle_epoch_info(sat),
         }
     )
 
