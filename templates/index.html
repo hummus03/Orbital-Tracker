@@ -315,7 +315,8 @@
   </footer>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script>
-    const map = L.map("map", { worldCopyJump: true }).setView([20, 0], 2);
+    // minZoom 1: at zoom 0 a phone-width map shows an empty band below the world.
+    const map = L.map("map", { worldCopyJump: true, minZoom: 1 }).setView([20, 0], 2);
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a>',
