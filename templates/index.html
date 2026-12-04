@@ -410,6 +410,24 @@
       sel.disabled = sats.length === 0;
     }
 
+    // Ground tracks jump from +180° to -180° at the antimeridian; Leaflet would draw that
+    // as a line across the whole map. Unwrap longitudes so the polyline stays continuous.
+    function unwrapLatLngs(path) {
+      const out = [];
+      let offset = 0;
+      let prev = null;
+      path.forEach((p) => {
+        if (prev !== null) {
+          const d = p.lon - prev;
+          if (d > 180) offset -= 360;
+          else if (d < -180) offset += 360;
+        }
+        prev = p.lon;
+        out.push([p.lat, p.lon + offset]);
+      });
+      return out;
+    }
+
     async function postJson(url, body) {
       const r = await fetch(url, {
         method: "POST",
@@ -462,7 +480,7 @@
           line2: selected.line2,
           samples: 200,
         });
-        const latlngs = orb.path.map((p) => [p.lat, p.lon]);
+        const latlngs = unwrapLatLngs(orb.path);
         if (orbitLine) orbitLine.remove();
         orbitLine = L.polyline(latlngs, { color: "#3d9dff", weight: 2, opacity: 0.75 }).addTo(map);
         map.fitBounds(orbitLine.getBounds().pad(0.15));
@@ -605,7 +623,7 @@
               los_utc: best.los_utc,
               samples: 120,
             });
-            const latlngs = gt.path.map((x) => [x.lat, x.lon]);
+            const latlngs = unwrapLatLngs(gt.path);
             passLine = L.polyline(latlngs, { color: "#f97316", weight: 3, opacity: 0.9 }).addTo(map);
             observerMarker = L.circleMarker([lat, lon], {
               radius: 7,
