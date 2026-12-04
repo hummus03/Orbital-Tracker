@@ -672,4 +672,10 @@ def pass_ground_track():
 
 
 if __name__ == "__main__":
-    app.run(debug=True, host="0.0.0.0", port=5000)
+    # Local development only. In production run a WSGI server instead, e.g.:
+    #   gunicorn -w 1 --threads 8 -b 0.0.0.0:8000 app:app
+    # Debug mode (interactive debugger) is opt-in via FLASK_DEBUG=1 and binds to localhost.
+    import os
+
+    debug = os.environ.get("FLASK_DEBUG") == "1"
+    app.run(debug=debug, host="127.0.0.1" if debug else "0.0.0.0", port=int(os.environ.get("PORT", 5000)))
