@@ -24,6 +24,31 @@ SESSION.headers.setdefault(
 
 LAUNCH_LIB = "https://ll.thespacedevs.com/2.2.0"
 
+# CelesTrak updates GP data about every 2 hours and asks clients not to re-download the
+# same query repeatedly; cache search results briefly and retry transient connection drops.
+_search_cache: dict[str, tuple[float, str]] = {}
+SEARCH_CACHE_TTL_SEC = 1800.0
+SEARCH_RETRIES = 3
+
+
+def _celestrak_tle_by_name(q: str) -> str:
+    key = q.lower()
+    hit = _search_cache.get(key)
+    if hit and time.monotonic() < hit[0]:
+        return hit[1]
+    last_exc: Exception | None = None
+    for attempt in range(SEARCH_RETRIES):
+        try:
+            r = SESSION.get(CELESTRAK_GP, params={"NAME": q, "FORMAT": "tle"}, timeout=30)
+            r.raise_for_status()
+            _search_cache[key] = (time.monotonic() + SEARCH_CACHE_TTL_SEC, r.text)
+            return r.text
+        except (requests.ConnectionError, requests.Timeout) as e:
+            last_exc = e
+            time.sleep(0.5 * (attempt + 1))
+    assert last_exc is not None
+    raise last_exc
+
 # Mission outcomes: avoid hammering Launch Library; second load within window is instant.
 _outcomes_cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
 OUTCOMES_CACHE_TTL_SEC = 900.0
@@ -349,16 +374,11 @@ def search():
     if len(q) < 2:
         return jsonify({"error": "Query must be at least 2 characters.", "satellites": []}), 400
     try:
-        r = SESSION.get(
-            CELESTRAK_GP,
-            params={"NAME": q, "FORMAT": "tle"},
-            timeout=30,
-        )
-        r.raise_for_status()
+        text = _celestrak_tle_by_name(q)
     except requests.RequestException as e:
         return jsonify({"error": str(e), "satellites": []}), 502
 
-    blocks = parse_tle_blocks(r.text)
+    blocks = parse_tle_blocks(text)
     out: list[dict[str, Any]] = []
     for b in blocks[:100]:
         nid = norad_from_line1(b["line1"])
