@@ -157,7 +157,8 @@ def subsolar_point():
         t = ts.now()
         ra, dec, _ = earth.at(t).observe(sun).apparent().radec()
         gast_deg = float(t.gast) * 15.0
-        lon = (gast_deg - float(ra.degrees) + 180.0) % 360.0 - 180.0
+        # Sun's Greenwich hour angle is GAST - RA; the subsolar longitude is its negative.
+        lon = (float(ra.degrees) - gast_deg + 180.0) % 360.0 - 180.0
         lat = float(dec.degrees)
         utc_iso = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
         return jsonify(
